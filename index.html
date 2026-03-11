@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Google AI BG Remover (Offline)</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/selfie_segmentation/selfie_segmentation.js" crossorigin="anonymous"></script>
+    
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: {
+                        neon: '#00f3ff',
+                        darkBg: '#0b0f19',
+                        panelBg: '#111827'
+                    },
+                    boxShadow: {
+                        'neon': '0 0 10px rgba(0, 243, 255, 0.5), 0 0 20px rgba(0, 243, 255, 0.3)',
+                        'neon-strong': '0 0 15px rgba(0, 243, 255, 0.8), 0 0 30px rgba(0, 243, 255, 0.5)'
+                    }
+                }
+            }
+        }
+    </script>
+    <style>
+        body { background-color: #0b0f19; color: #e5e7eb; }
+        .cyber-border { border: 1px solid #00f3ff; }
+        .hidden-img { display: none; }
+    </style>
+</head>
+<body class="min-h-screen flex flex-col items-center p-4 font-sans selection:bg-neon selection:text-black">
+
+    <div class="w-full max-w-md flex flex-col items-center mt-8 space-y-6">
+        
+        <div class="text-center space-y-2">
+            <h1 class="text-2xl md:text-3xl font-bold text-transparent bg-clip-text bg-gradient-to-r from-neon to-blue-500 uppercase tracking-wider drop-shadow-[0_0_8px_rgba(0,243,255,0.8)]">
+                AI BG Remover
+            </h1>
+            <p class="text-xs text-cyan-400 opacity-80 tracking-widest">[ OFFLINE NEURAL ENGINE ]</p>
+        </div>
+
+        <div class="w-full panelBg p-6 rounded-xl cyber-border shadow-neon flex flex-col items-center relative overflow-hidden bg-gray-900">
+            <input type="file" id="imageInput" accept="image/*" class="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10" />
+            <div class="flex flex-col items-center justify-center space-y-3 pointer-events-none">
+                <svg class="w-10 h-10 text-neon" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12"></path>
+                </svg>
+                <span class="text-sm font-medium text-gray-300">Tap to upload image</span>
+                <span id="fileNameDisplay" class="text-xs text-neon truncate max-w-full px-4">No file selected</span>
+            </div>
+        </div>
+
+        <img id="hiddenImage" class="hidden-img" alt="Hidden Source Image" />
+
+        <button id="processBtn" class="w-full py-3 rounded-lg font-bold text-black bg-neon hover:bg-cyan-300 shadow-neon hover:shadow-neon-strong transition-all duration-300 disabled:opacity-50 disabled:cursor-not-allowed uppercase tracking-wider text-sm flex justify-center items-center" disabled>
+            <span id="btnText">Remove Background 🪄</span>
+        </button>
+
+        <div id="statusText" class="text-sm text-cyan-400 font-mono hidden animate-pulse h-5">
+            > Initializing neural network...
+        </div>
+
+        <div id="resultContainer" class="w-full hidden flex-col items-center space-y-4">
+            <div class="w-full cyber-border p-1 bg-gray-900 rounded-lg shadow-neon overflow-hidden relative" style="background-image: repeating-linear-gradient(45deg, #1f2937 25%, transparent 25%, transparent 75%, #1f2937 75%, #1f2937), repeating-linear-gradient(45deg, #1f2937 25%, #111827 25%, #111827 75%, #1f2937 75%, #1f2937); background-position: 0 0, 10px 10px; background-size: 20px 20px;">
+                <canvas id="outputCanvas" class="w-full h-auto block"></canvas>
+            </div>
+            
+            <button id="downloadBtn" class="w-full py-3 rounded-lg font-bold text-white cyber-border bg-transparent hover:bg-neon hover:text-black transition-all duration-300 uppercase tracking-wider text-sm flex justify-center items-center space-x-2">
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path>
+                </svg>
+                <span>Download HD</span>
+            </button>
+        </div>
+
+    </div>
+
+    <script>
+        document.addEventListener('DOMContentLoaded', () => {
+            const imageInput = document.getElementById('imageInput');
+            const hiddenImage = document.getElementById('hiddenImage');
+            const fileNameDisplay = document.getElementById('fileNameDisplay');
+            const processBtn = document.getElementById('processBtn');
+            const statusText = document.getElementById('statusText');
+            const resultContainer = document.getElementById('resultContainer');
+            const outputCanvas = document.getElementById('outputCanvas');
+            const downloadBtn = document.getElementById('downloadBtn');
+            const ctx = outputCanvas.getContext('2d');
+
+            let selfieSegmentation = null;
+            let isModelLoaded = false;
+
+            // Initialize MediaPipe
+            function initMediaPipe() {
+                selfieSegmentation = new SelfieSegmentation({
+                    locateFile: (file) => {
+                        return `https://cdn.jsdelivr.net/npm/@mediapipe/selfie_segmentation/${file}`;
+                    }
+                });
+
+                selfieSegmentation.setOptions({
+                    modelSelection: 1, // 0 = general, 1 = landscape (faster/general use)
+                });
+
+                selfieSegmentation.onResults(onResults);
+            }
+
+            // Handle MediaPipe Results
+            function onResults(results) {
+                // Adjust canvas to match image dimensions
+                outputCanvas.width = results.image.width;
+                outputCanvas.height = results.image.height;
+
+                // Clear previous operations
+                ctx.clearRect(0, 0, outputCanvas.width, outputCanvas.height);
+
+                // Draw the original image
+                ctx.drawImage(results.image, 0, 0, outputCanvas.width, outputCanvas.height);
+
+                // The Magic: Destination-in keeps the original image only where the mask is present
+                ctx.globalCompositeOperation = 'destination-in';
+                ctx.drawImage(results.segmentationMask, 0, 0, outputCanvas.width, outputCanvas.height);
+
+                // Reset composite operation
+                ctx.globalCompositeOperation = 'source-over';
+
+                // Update UI
+                statusText.classList.add('hidden');
+                processBtn.disabled = false;
+                processBtn.innerHTML = 'Remove Background 🪄';
+                resultContainer.classList.remove('hidden');
+                resultContainer.classList.add('flex');
+            }
+
+            // Handle Image Upload
+            imageInput.addEventListener('change', (e) => {
+                const file = e.target.files[0];
+                if (!file) return;
+
+                fileNameDisplay.textContent = file.name;
+                const reader = new FileReader();
+
+                reader.onload = (event) => {
+                    hiddenImage.src = event.target.result;
+                    hiddenImage.onload = () => {
+                        processBtn.disabled = false;
+                        resultContainer.classList.add('hidden');
+                        resultContainer.classList.remove('flex');
+                    };
+                };
+
+                reader.readAsDataURL(file);
+            });
+
+            // Handle Process Button
+            processBtn.addEventListener('click', async () => {
+                if (!hiddenImage.src) return;
+
+                processBtn.disabled = true;
+                processBtn.innerHTML = '<span class="animate-pulse">Processing...</span>';
+                statusText.textContent = '> Running neural segmentation...';
+                statusText.classList.remove('hidden');
+
+                try {
+                    if (!selfieSegmentation) {
+                        statusText.textContent = '> Loading models (first time only)...';
+                        initMediaPipe();
+                    }
+                    // Small timeout to allow UI to update before heavy JS thread blocking
+                    setTimeout(async () => {
+                        await selfieSegmentation.send({image: hiddenImage});
+                    }, 50);
+                } catch (error) {
+                    console.error(error);
+                    statusText.textContent = '> Error: Model failed to process.';
+                    processBtn.disabled = false;
+                    processBtn.innerHTML = 'Try Again 🪄';
+                }
+            });
+
+            // Handle Download Button
+            downloadBtn.addEventListener('click', () => {
+                const link = document.createElement('a');
+                link.download = 'no-bg-image.png';
+                link.href = outputCanvas.toDataURL('image/png');
+                link.click();
+            });
+        });
+    </script>
+</body>
+  </html>
